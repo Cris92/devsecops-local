@@ -131,12 +131,24 @@ oppure mostra `^M` alla fine di ogni riga.
 `stat` passa per il driver 9p, e con DefectDojo, ZAP e Trivy in gioco le scansioni rallentano di
 diverse volte, oltre al problema dei permessi.
 
+Il repo è **privato**, quindi un `git clone` anonimo fallisce: prima autenticati. Dentro Ubuntu:
+
 ```bash
-cd ~
-git clone https://github.com/Cris92/devsecops-local.git
+sudo apt install -y gh
+gh auth login --web --git-protocol https    # device code: apri il link, incolla il codice
+gh repo clone Cris92/devsecops-local
 cd devsecops-local
 chmod +x demo.sh scripts/*.sh
 ```
+
+`gh auth login --web` non richiede di creare token a mano: stampa un codice usa-e-getta, apri
+`https://github.com/login/device` nel browser di Windows, incolli e autorizzi. Il token resta nel
+keyring di Ubuntu, non nella history.
+
+Se preferisci evitare l'autenticazione del tutto, rendi il repo pubblico una volta (da Windows, con
+`gh` installato, oppure dalla pagina del repo) — `gh repo edit Cris92/devsecops-local --visibility public`
+— e usa il clone HTTPS normale. È una PoC di laboratorio con segreti finti, ma resta materiale
+aziendale: la scelta è tua, non un default.
 
 Se hai ricevuto lo zip invece del repo:
 
@@ -304,6 +316,38 @@ e, aprendo http://localhost:8082, vedi due prodotti (`GOOD`, `BAD`) con i test S
 Binary, SCA e DAST, e i finding con Mitigation compilata.
 
 ---
+
+---
+
+## Appendice A — sequenza completa, un solo blocco
+
+Da PowerShell amministratore, una volta sola:
+
+```powershell
+wsl --install -d Ubuntu
+# riavvia, poi apri "Ubuntu" dal menu Start e crea utente/password
+winget install --id Docker.DockerDesktop -e --accept-source-agreements
+# apri Docker Desktop: Engine running, WSL Integration su Ubuntu, Memory 12-16 GB
+```
+
+Poi, in Ubuntu (WSL), tutto di fila:
+
+```bash
+sudo apt update && sudo apt install -y git curl unzip python3 gh
+git config --global core.autocrlf input
+gh auth login --web --git-protocol https
+cd ~ && gh repo clone Cris92/devsecops-local && cd devsecops-local
+chmod +x demo.sh scripts/*.sh
+./demo.sh up
+./demo.sh keys --auto
+./demo.sh feeds
+./demo.sh doctor
+./demo.sh demo
+echo "exit=$?"
+```
+
+Se l'ultimo `echo` stampa `exit=0`, la PoC è pronta: apri http://localhost:8082 e cerca i prodotti
+`DevSecOps PoC GOOD` e `DevSecOps PoC BAD`.
 
 ## 13. Note di sicurezza
 
