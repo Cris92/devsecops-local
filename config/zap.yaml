@@ -1,0 +1,36 @@
+env:
+  contexts:
+    - name: local-demo
+      urls: ["http://target:8080"]
+      includePaths: ["http://target:8080/.*"]
+  parameters:
+    failOnError: true
+    failOnWarning: false
+    progressToStdout: true
+jobs:
+  - type: spider
+    parameters:
+      context: local-demo
+      url: http://target:8080/
+      maxDuration: 1
+  - type: passiveScan-wait
+    parameters:
+      maxDuration: 3
+  - type: report
+    parameters:
+      template: traditional-xml
+      reportDir: /zap/wrk
+      reportFile: dast.xml
+      reportTitle: DevSecOps PoC
+  - type: report
+    parameters:
+      template: traditional-json
+      reportDir: /zap/wrk
+      reportFile: dast.json
+      reportTitle: DevSecOps PoC
+  - type: report
+    parameters:
+      template: traditional-html
+      reportDir: /zap/wrk
+      reportFile: dast.html
+      reportTitle: DevSecOps PoC

@@ -1,0 +1,55 @@
+rules:
+  - id: poc-python-eval
+    languages: [python]
+    message: Dynamic eval on input is unsafe; use a constrained parser.
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-95"]
+      owasp: ["A03:2021 - Injection"]
+      confidence: HIGH
+      impact: >-
+        eval() esegue codice Python arbitrario nel processo dell'applicazione.
+        Se l'argomento dipende da input esterno (query string, body HTTP, file
+        caricato, variabile d'ambiente) chi invia l'input ottiene esecuzione di
+        codice con i privilegi del processo: lettura di file, accesso alla rete,
+        esecuzione di comandi. Se l'input e interamente controllato dal codice,
+        il rischio e confinato a errori di programmazione e non a un attacco.
+      remediation: >-
+        Sostituire eval() con un parser adeguato al caso d'uso: ast.literal_eval()
+        per literal Python (numeri, stringhe, liste, dizionari, tuple, set, bool,
+        None); json.loads() per JSON; int()/float() con try/except per valori
+        numerici; un parser dedicato per espressioni aritmetiche (modulo ast con
+        whitelist di nodi). Non passare mai input non fidato a eval() o exec().
+        Se il requisito e valutare espressioni fornite dall'utente, definire una
+        grammatica esplicita e validare i tipi prima dell'uso, invece di filtrare
+        caratteri. Aggiungere un test che invii input malevolo e verifichi che
+        venga rifiutato.
+      references:
+        - https://cwe.mitre.org/data/definitions/95.html
+        - https://owasp.org/Top10/A03_2021-Injection/
+        - https://docs.python.org/3/library/ast.html#ast.literal_eval
+    pattern: eval(...)
+  - id: poc-python-shell
+    languages: [python]
+    message: Avoid invoking a shell with untrusted input.
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-78"]
+      owasp: ["A03:2021 - Injection"]
+      confidence: MEDIUM
+      impact: >-
+        Con shell=True la stringa di comando viene interpretata dalla shell:
+        metacaratteri (`;`, `|`, `&&`, `$()`, backtick) in un input non validato
+        consentono di eseguire comandi arbitrari con i privilegi del processo.
+      remediation: >-
+        Passare l'argomento come lista di token e usare shell=False (default):
+        subprocess.run(["git", "log", "--oneline", ref], check=True). Se serve
+        una pipeline, concatenare processi Python o invocare bash -c con una
+        stringa costruita solo da costanti. Validare ogni valore con una
+        whitelist di caratteri attesi e non comporre mai il comando per
+        concatenazione di input esterno.
+      references:
+        - https://cwe.mitre.org/data/definitions/78.html
+        - https://cheatsheetseries.owasp.org/cheatsheets/OS_Command_Injection_Defense_Cheat_Sheet.html
+        - https://docs.python.org/3/library/subprocess.html#security-considerations
+    pattern: subprocess.run(..., shell=True, ...)

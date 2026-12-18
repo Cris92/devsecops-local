@@ -1,0 +1,8 @@
+title = "PoC secret detection"
+[extend]
+useDefault = true
+[[rules]]
+id = "poc-fake-token"
+description = "Synthetic demo token - not a real credential"
+regex = '''POC_ONLY_[A-Z0-9]{24}'''
+keywords = ["POC_ONLY_"]

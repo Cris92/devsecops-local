@@ -1,0 +1,62 @@
+# DAST agganciato al deploy dell'ambiente inferiore.
+# Frammento per il repo dell'APPLICAZIONE: copialo in .github/workflows/dast.yml.
+# Nel repo della PoC i tre passi stanno dentro scripts/run.sh; qui sono espliciti perche' in
+# un'app reale il deploy, lo scanner e il gate possono stare sullo stesso runner ma restano
+# tre responsabilita' distinte.
+
+name: dast
+
+on:
+  pull_request:
+  push:
+    branches-ignore: [main]
+
+concurrency:
+  group: dast-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dast:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # 1) Deploy dell'ambiente inferiore: l'unico contratto verso il DAST e' l'URL.
+      - id: deploy
+        name: Deploy ambiente inferiore
+        run: |
+          ./deploy.sh --env review            # <-- il tuo deploy, non questo repo
+          echo "url=$PREVIEW_URL" >> "$GITHUB_OUTPUT"
+
+      # 2) Scansione: stesso piano del repo (config/zap.yaml), solo con l'host dell'ambiente.
+      - name: ZAP
+        env:
+          DAST_TARGET_URL: ${{ steps.deploy.outputs.url }}
+        run: |
+          set -euo pipefail
+          mkdir -p wrk reports/dast
+          sed "s#http://target:8080#${DAST_TARGET_URL%/}#g" config/zap.yaml > wrk/zap.yaml
+          rc=0
+          docker run --rm -v "$PWD/wrk:/zap/wrk:rw" ghcr.io/zaproxy/zaproxy:stable \
+            zap.sh -cmd -autorun /zap/wrk/zap.yaml > wrk/zap.log 2>&1 || rc=$?
+          printf '{"exit":%s}\n' "$rc" > reports/dast/dast-status.json
+          cp wrk/dast.json wrk/dast.xml wrk/dast.html reports/dast/ 2>/dev/null || true
+          tail -20 wrk/zap.log
+          # Il verdetto spetta al gate, non al log: l'errore di esecuzione resta registrato
+          # in dast-status.json e il gate lo trasforma in exit 2.
+
+      # 3) Gate: blocca la PR, non main.
+      - name: Gate
+        env:
+          DAST_TARGET_URL: ${{ steps.deploy.outputs.url }}
+          POC_GATE_ONLY: dast
+        run: |
+          set -euo pipefail
+          export POC_DAST_EXPECT_HOST=$(python3 -c "import urllib.parse,sys;print(urllib.parse.urlsplit(sys.argv[1]).netloc)" "$DAST_TARGET_URL")
+          python3 scripts/gate.py reports/dast config/policy.json
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dast-report
+          path: reports/dast/

@@ -1,0 +1,61 @@
+{
+  "_comment": "Conoscenza locale di remediation usata da scripts/publish.py per i controlli che non hanno un campo di remediation nel report dello scanner (Checkov senza benchmark/guideline, ELF analyzer). Ogni voce deve restare tracciabile alla documentazione del produttore elencata in references. Non inventare flag, CVE o riferimenti.",
+  "secrets": {
+    "impact": "Una credenziale presente in chiaro nel repository puo essere letta da chiunque abbia accesso al codice o alla cronologia Git e resta valida finche non viene revocata. Il valore del segreto non viene trasmesso a DefectDojo ne scritto nei report.",
+    "mitigation": "1) Revocare immediatamente la credenziale presso il provider, se il segreto e reale (un token di demo va comunque trattato come compromesso).\n2) Generare un nuovo segreto e aggiornare i sistemi che lo usano.\n3) Rimuovere il valore dal codice sorgente e dalla working copy.\n4) Verificare la cronologia Git: il file puo restare nei commit precedenti (`git log -p -- <file>`). Riscrivere la storia solo con procedura approvata e coordinata.\n5) Spostare il segreto in un secret manager o in variabili d'ambiente iniettate a runtime, mai in file versionati.\n6) Controllare i log del provider per utilizzi non autorizzati successivi all'esposizione.\n7) Aggiungere il pattern al controllo pre-commit (gitleaks) per impedire la ricomparsa.",
+    "references": [
+      "https://cwe.mitre.org/data/definitions/798.html",
+      "https://github.com/gitleaks/gitleaks",
+      "https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html"
+    ]
+  },
+  "iac": {
+    "CKV_DOCKER_2": {
+      "impact": "Un container senza HEALTHCHECK non espone il proprio stato di salute: l'orchestratore non puo riavviare o togliere dal bilanciamento un processo bloccato che continua ad accettare connessioni. Riguarda l'affidabilita del servizio, non una vulnerabilita sfruttabile.",
+      "mitigation": "Aggiungere al Dockerfile un'istruzione HEALTHCHECK con un probe reale, per esempio:\n\n```\nHEALTHCHECK --interval=30s --timeout=3s --retries=3 CMD curl -fsS http://127.0.0.1:8080/healthz || exit 1\n```\n\nEsporre nell'applicazione un endpoint che verifica le dipendenze effettive (DB, cache) e non un comando che restituisce sempre 0. Verificare dopo il build con `docker inspect --format '{{.State.Health.Status}}' <container>` e con `docker ps` (colonna STATUS con `(healthy)`).",
+      "references": [
+        "https://docs.docker.com/reference/dockerfile/#healthcheck",
+        "https://www.checkov.io/5.Policy%20Index/dockerfile.html"
+      ]
+    }
+  },
+  "binary": {
+    "canary": {
+      "impact": "Senza stack canary il programma non rileva la sovrascrittura del return address prima della `ret`: un overflow sullo stack (buffer locale, `strcpy`, `gets`) puo dirottare il flusso di esecuzione senza terminazione controllata. Il finding documenta una protezione assente, non una vulnerabilita sfruttabile di per se.",
+      "mitigation": "Ricompilare con `-fstack-protector-strong` (GCC e Clang). La protezione richiede sia il flag di compilazione sia una libc che esporti `__stack_chk_fail`: verificare il binario prodotto, non solo il comando di build. Un binario gia distribuito non puo essere corretto senza ricompilazione.",
+      "verify": "`readelf -sW ./binario | grep __stack_chk_fail` deve restituire almeno un simbolo.",
+      "references": [
+        "https://gcc.gnu.org/onlinedocs/gcc/Instrumentation-Options.html",
+        "https://github.com/slimm609/checksec.sh"
+      ]
+    },
+    "pie": {
+      "impact": "Un eseguibile non-PIE viene caricato a indirizzi fissi: chi controlla un puntatore o un offset puo riusare codice gia presente (ROP) senza conoscere l'indirizzo di base. Con PIE il sistema operativo randomizza il base address e riduce l'affidabilita degli exploit.",
+      "mitigation": "Compilare e linkare con `-fPIE -pie` (GCC e Clang). Non e applicabile a un binario gia compilato: serve ricompilare e ridistribuire. Verificare che il linker produca un eseguibile `DYN`.",
+      "verify": "`readelf -hW ./binario | grep Type` deve riportare `DYN (Position-Independent Executable file)`.",
+      "references": [
+        "https://gcc.gnu.org/onlinedocs/gcc/Code-Gen-Options.html",
+        "https://sourceware.org/binutils/docs/ld/Options.html",
+        "https://github.com/slimm609/checksec.sh"
+      ]
+    },
+    "nx": {
+      "impact": "Con stack eseguibile un overflow puo eseguire codice iniettato nelle pagine dati. NX/DEP rende non eseguibili le pagine dati: non elimina la corruzione di memoria ma impedisce l'esecuzione diretta del payload.",
+      "mitigation": "Linkare con `-Wl,-z,noexecstack` (in alternativa `-z noexecstack`) e non passare `-z execstack`. Il default dipende da toolchain e distro: verificare sempre il binario prodotto, non solo la riga di compilazione.",
+      "verify": "`readelf -lW ./binario | grep GNU_STACK` non deve mostrare il flag `E` (atteso `RW`, non `RWE`).",
+      "references": [
+        "https://sourceware.org/binutils/docs/ld/Options.html",
+        "https://github.com/slimm609/checksec.sh"
+      ]
+    },
+    "full_relro": {
+      "impact": "Senza RELRO completo le sezioni GOT e PLT restano scrivibili dopo il binding: una scrittura arbitraria puo sovrascrivere una entry della GOT e dirottare una chiamata di funzione. Con `-z relro -z now` l'intera GOT viene resa read-only al caricamento.",
+      "mitigation": "Linkare con `-Wl,-z,relro,-z,now`. `-z now` forza il binding immediato delle symbol e abilita il RELRO completo; il costo e un tempo di avvio leggermente maggiore. `-z relro` da solo produce RELRO parziale e non soddisfa il controllo.",
+      "verify": "`readelf -dW ./binario | grep -E 'BIND_NOW|FLAGS'` deve mostrare `BIND_NOW`, e `readelf -lW ./binario | grep GNU_RELRO` deve trovare il segmento.",
+      "references": [
+        "https://sourceware.org/binutils/docs/ld/Options.html",
+        "https://github.com/slimm609/checksec.sh"
+      ]
+    }
+  }
+}

@@ -1,0 +1,6 @@
+.env
+.local
+reports
+.cache
+.git
+__pycache__

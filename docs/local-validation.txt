@@ -1,0 +1,205 @@
+Validazione da zero — 2026-12-18 (v2.5)
+=========================================
+Scopo: verificare che la piattaforma si installi su una macchina nuova (il computer di lavoro) con i
+soli comandi documentati, e registrare i tempi reali. Stato runtime distrutto prima della prova
+(container, volumi, immagini della PoC, .local/, reports/, .env); repository intatto.
+Host: 8 vCPU, 24 GB RAM, cache Docker fredda, rete Internet reale.
+
+1. Teardown
+-----------
+docker compose --env-file .env -f compose.yaml -p devsecops-local down -v --remove-orphans
+docker compose -p devsecops-local-dojo -f .local/dojo/docker-compose.yml \
+       -f platform/dojo.override.yaml down -v --remove-orphans
+docker image rm defectdojo/defectdojo-django:3.6.1 defectdojo/defectdojo-nginx:3.6.1 \
+       ghcr.io/dependencytrack/apiserver:5.2.1 ghcr.io/dependencytrack/frontend:5.2.1 \
+       postgres:18-alpine postgres:18.6-alpine valkey/valkey:9.1.2-alpine \
+       ghcr.io/aquasecurity/trivy:0.77.0 devsecops-local-runner:latest
+rm -rf .local reports .env
+
+Esito: repository con 19 entry, compose.yaml e demo.sh presenti; nessun container o volume residuo.
+
+2. ./demo.sh up                                      → 174 s
+------------------------------------------------
+START 2026-12-18T04:44:52+01:00, END 2026-12-18T04:47:46+01:00.
+Contenuto: pull immagini pinnate, git clone Compose ufficiale DefectDojo 3.6.1 in .local/dojo,
+migrazioni e inizializzazione DefectDojo, download vulnerability database Trivy nel volume, build
+immagine runner. Verifiche: /healthz Trivy :4954 ok, DTrack /api/version 5.2.1, DefectDojo :8082 ok,
+.env rigenerato (0600).
+
+3. ./demo.sh keys --auto                             → 12 s, rc 0
+--------------------------------------------------------------
+DefectDojo: key creata (admin, token DRF)
+Dependency-Track: key creata per il team 'CI Runner' (BOM_UPLOAD, PROJECT_CREATION_UPLOAD, VIEW_PORTFOLIO)
+Scritto .env (0600): DOJO_ADMIN_PASSWORD, DOJO_API_KEY, DTRACK_ADMIN_PASSWORD, DTRACK_API_KEY
+
+Seconda esecuzione (idempotenza): "key esistente valida" per entrambe, rc 0.
+Il percorso ha esercitato il primo avvio vero (401 FORCE_PASSWORD_CHANGE → forceChangePassword →
+login → creazione team → API key), non una scorciatoia. Nessuna credenziale stampata a video.
+
+4. ./demo.sh demo (prima scansione)                  → 51 s, rc 0
+-----------------------------------------------------------------
+demo-result.json: passed true (good_exit 0, bad_exit 1, errors [])
+reports/good/gate.json exit 0; reports/bad/gate.json exit 1 (violazioni attese)
+reports/bad/trivy-db.json: DB CVE scaricato in questa installazione (età 2.55 h al primo run)
+
+5. ./demo.sh bad (a caldo)                           → 32 s, rc 1
+---------------------------------------------------------------
+exit 1 = violazioni di policy, come da contratto del profilo BAD.
+
+6. python3 scripts/verify_findings.py                → rc 0
+-----------------------------------------------------------
+DefectDojo http://localhost:8082
+  DevSecOps PoC GOOD     Generic Findings Import  DAST     attivi= 1 mitigation= 1 impact= 0 references= 1
+  DevSecOps PoC BAD      Generic Findings Import  SAST     attivi= 1 mitigation= 1 impact= 1 references= 1
+  DevSecOps PoC BAD      Generic Findings Import  Secrets  attivi= 1 mitigation= 1 impact= 1 references= 1
+  DevSecOps PoC BAD      Generic Findings Import  IaC      attivi= 1 mitigation= 1 impact= 1 references= 1
+  DevSecOps PoC BAD      Generic Findings Import  Binary   attivi= 4 mitigation= 4 impact= 4 references= 4
+  DevSecOps PoC BAD      Generic Findings Import  SCA      attivi=11 mitigation=11 impact=11 references=11
+  DevSecOps PoC BAD      Generic Findings Import  DAST     attivi= 4 mitigation= 4 impact= 0 references= 4
+Dependency-Track http://localhost:8080
+  DevSecOps PoC BAD      versione=1.0.0 uuid=940ae51e-dda7-4145-a18c-bbc98ed4786d componenti=5 vulnerabili=1
+  DevSecOps PoC GOOD     versione=1.0.0 uuid=d4106de6-6134-4906-879a-625de2687082 componenti=0 vulnerabili=0
+OK: ogni finding attivo pubblicato ha mitigation, impact e references valorizzati; progetti e SBOM presenti.
+
+7. ./demo.sh pr bad dojo (baseline dalla piattaforma) → 19.7 s
+--------------------------------------------------------------
+gate 0, nuovi finding nessuno, noti 18, età DB 6.13 h.
+reports/baseline/bad.json: 18 noti {SAST 1, Secrets 1, IaC 1, Binary 4, SCA 8, DAST 3}.
+
+8. ./demo.sh alerts                                  → exit 0, nessun allarme
+
+9. python3 -m unittest discover -s tests            → Ran 36 tests, OK
+
+10. ./demo.sh backup + ./scripts/restore_drill.sh    → rc 0
+------------------------------------------------------------
+Backup backups/20261218T035258Z/: dojo.dump 1.1 MB, dtrack.dump 6.4 MB, trivy-db.tar.gz 149 MB,
+metadata.json, SHA256SUMS; totale 157 MB.
+Restore in PostgreSQL usa e getta:
+dato                             backup ripristino esito
+dojo_finding                         23         23 ok
+dojo_test                            12         12 ok
+dojo_product                          2          2 ok
+auth_user                             1          1 ok
+PROJECT                               2          2 ok
+COMPONENT                             5          5 ok
+VULNERABILITY                         0          0 ok
+trivy cache (sha256)   dc19ae90…  dc19ae90…  ok
+  finding con mitigation nel ripristino: 23
+prova di restore superata
+
+Conclusioni
+-----------
+Tre comandi, nessun intervento manuale: up (174 s) → keys --auto (12 s) → demo (51 s).
+Chiusi in questo passaggio: la API key DTrack include VIEW_PORTFOLIO e la SBOM è verificata via API
+(5 componenti, 1 vulnerabile nel BAD); la password admin non viene più stampata a video; il filtro
+dei progetti in verify_findings.py usa il prefisso e non più l'uguaglianza esatta.
+
+Fuori perimetro, invariati: baseline per repo+branch, backup schedulato/off-host/cifrato, allarmi
+collegati a un Alertmanager reale, pin per digest e TLS, repository non sotto Git.
+
+
+================================================================================
+Storico — Validazione 2026-12-17 (v2.4)
+================================================================================
+
+Validazione — 2026-12-17 (v2.4, verificata con Docker su questo host)
+
+$ python3 -m unittest discover -s tests -v
+test_duration_needs_a_median_and_doubles_it (test_alerts.TestAlerts) ... ok
+test_failed_scanner_is_an_alert ... ok
+test_old_database_is_an_alert ... ok
+test_publish_errors_are_an_alert ... ok
+test_quiet_history_has_no_alerts ... ok
+test_repeated_gate_error_is_an_alert ... ok
+test_single_gate_error_is_not_enough ... ok
+test_thresholds_come_from_the_policy ... ok
+test_baseline_of_the_same_reports_passes (test_baseline.TestBaselineGate) ... ok
+test_new_cve_blocks_even_with_a_baseline ... ok
+test_new_finding_blocks_even_with_a_baseline ... ok
+test_stale_baseline_is_an_operational_error ... ok
+test_unreadable_baseline_is_an_operational_error ... ok
+test_without_baseline_the_gate_blocks_on_known_findings ... ok
+test_active_finding_is_kept (test_baseline.TestDojoTriage) ... ok
+test_false_positive_is_kept ... ok
+test_fixed_finding_is_dropped_so_a_regression_blocks ... ok
+test_risk_accepted_and_duplicate_and_out_of_scope_are_kept ... ok
+test_dast_fallback_ids_agree (test_baseline.TestIdentity) ... ok
+test_published_ids_and_baseline_ids_agree ... ok
+test_clean (test_gate.TestGate) ... ok
+test_dast_error ... ok
+test_error ... ok
+test_finding ... ok
+test_missing_db_metadata_blocks_pass ... ok
+test_old_db_blocks_pass ... ok
+test_real_binaries ... ok
+test_stale_db_blocks_pass ... ok
+test_conversion (test_publish.PublishConversion) ... ok
+test_cve_without_fix_states_that_no_fix_is_reported ... ok
+test_every_finding_carries_remediation ... ok
+test_missing_intel_cache_publishes_without_inventing ... ok
+test_secret_value_never_published ... ok
+test_semgrep_metadata_becomes_remediation ... ok
+test_trivy_fields_and_enrichment ... ok
+test_zap_fallback_keeps_solution_as_mitigation ... ok
+----------------------------------------------------------------------
+Ran 36 tests in 0.061s
+
+OK
+
+Gate PR con baseline, due sorgenti (dati reali):
+  ./demo.sh baseline bad  -> 18 finding noti (SAST 1, Secrets 1, IaC 1, Binary 4, SCA 8, DAST 3)
+  ./demo.sh pr bad        -> gate 0, new {}, known 18, 22 finding pubblicati come prima
+  ./demo.sh pr bad dojo   -> baseline da DefectDojo a inizio run: new {}, known 18, 22 finding noti
+  finding DAST chiuso come risolto in Dojo  -> gate 1,
+                             new {"DAST": ["10038: Content Security Policy (CSP) Header Not Set"]}
+  stesso finding riaperto come falso positivo -> gate 0, new {}
+  baseline manomessa (file)                  -> gate 1, new {'SCA': ['CVE-2021-33503: urllib3 1.26.4']}
+
+Backup e prova di restore (backups/20261217T191124Z):
+  ./demo.sh backup
+    DefectDojo      finding 31, test 12, prodotti 2
+    Dependency-Track progetti 2, componenti 5, vulnerabilita 444546
+    cache CVE       3 file
+    dimensione      292M
+  ./demo.sh restore
+    dojo_finding                         31         31 ok
+    dojo_test                            12         12 ok
+    dojo_product                          2          2 ok
+    auth_user                             1          1 ok
+    PROJECT                               2          2 ok
+    COMPONENT                             5          5 ok
+    VULNERABILITY                    444546     444546 ok
+    trivy cache (sha256)         587fafd4…  587fafd4… ok
+      finding con mitigation nel ripristino: 24
+  prova di restore superata
+
+Allarmi sulle metriche:
+  ./demo.sh alerts                       -> "nessun allarme", exit 0
+  ./demo.sh alerts --policy (soglia 1h)  -> "ALLARME db_age: database CVE vecchio di 6.1h
+                                            (soglia 1h)", exit 1
+
+$ ./demo.sh pr bad dojo
+... metriche bad: gate 0, 19.7s, DB 6.07h, nuovi 0 noti 18, finding
+    {'SAST': 1, 'Secrets': 1, 'IaC': 1, 'Binary': 4, 'SCA': 11, 'DAST': 4}
+
+$ ./demo.sh demo
+Trivy ready
+{"passed": true, "good_exit": 0, "bad_exit": 1, "errors": []}
+
+$ python3 scripts/verify_findings.py
+DefectDojo http://localhost:8082
+  DevSecOps PoC BAD      Generic Findings Import  SAST     attivi= 1 mitigation= 1 impact= 1 references= 1
+  DevSecOps PoC BAD      Generic Findings Import  Secrets  attivi= 1 mitigation= 1 impact= 1 references= 1
+  DevSecOps PoC BAD      Generic Findings Import  IaC      attivi= 1 mitigation= 1 impact= 1 references= 1
+  DevSecOps PoC BAD      Generic Findings Import  Binary   attivi= 4 mitigation= 4 impact= 4 references= 4
+  DevSecOps PoC BAD      Generic Findings Import  SCA      attivi=11 mitigation=11 impact=11 references=11 | epss/kev 11
+  DevSecOps PoC BAD      Generic Findings Import  DAST     attivi= 4 mitigation= 4 impact= 0 references= 4
+  DevSecOps PoC GOOD     Generic Findings Import  DAST     attivi= 1 mitigation= 1 impact= 0 references= 1
+OK: ogni finding attivo pubblicato ha mitigation, impact e references valorizzati; progetti e SBOM presenti.
+
+Nota: il report ZAP non ha un campo Impact, e non viene inventato: per il test DAST la verifica
+richiede Mitigation e References. Vale per il test, non per il parser: il DAST ora usa il formato
+generico e la regola è rimasta la stessa.
+
+Docker end-to-end: eseguito. Dettaglio dei sei scenari di accettazione in docs/acceptance.md.
+Bash, Python, YAML parsing: OK.

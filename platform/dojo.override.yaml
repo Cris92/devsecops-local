@@ -1,0 +1,21 @@
+# Overrides applied on top of the upstream DefectDojo compose file (3.6.1).
+#
+# 1. Everything stays on loopback: this platform is not exposed.
+# 2. Deduplication identity: the Generic Findings Import parser defaults to the legacy
+#    hash_code (title, cwe, line, file_path, description), so any change in the wording of a
+#    finding closes it and opens a new one, taking triage, false-positive marks and accepted
+#    risks with it. Findings are published with a stable unique_id_from_tool instead, and the
+#    matching algorithm is aligned here. Native parsers (ZAP Scan) keep their own default.
+services:
+  nginx:
+    ports: !override
+      - '127.0.0.1:8082:8080'
+  uwsgi:
+    environment:
+      DD_DEDUPLICATION_ALGORITHM_PER_PARSER: '{"Generic Findings Import": "unique_id_from_tool"}'
+  celeryworker:
+    environment:
+      DD_DEDUPLICATION_ALGORITHM_PER_PARSER: '{"Generic Findings Import": "unique_id_from_tool"}'
+  celerybeat:
+    environment:
+      DD_DEDUPLICATION_ALGORITHM_PER_PARSER: '{"Generic Findings Import": "unique_id_from_tool"}'

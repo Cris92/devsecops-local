@@ -1,0 +1,21 @@
+{
+  "iac": {
+    "bad": [
+      "CKV_DOCKER_2",
+      "CKV_DOCKER_3"
+    ],
+    "good": []
+  },
+  "sast": {
+    "bad": [
+      "poc-python-eval"
+    ],
+    "good": []
+  },
+  "secrets": {
+    "bad": [
+      "poc-fake-token"
+    ],
+    "good": []
+  }
+}

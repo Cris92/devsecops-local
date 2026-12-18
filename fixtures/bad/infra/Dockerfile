@@ -1,0 +1,2 @@
+FROM python:3.12-slim-bookworm
+CMD ["python", "-m", "http.server"]

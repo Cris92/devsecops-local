@@ -1,0 +1,17 @@
+{
+  "sast_block_severities": ["ERROR"],
+  "sca_block_severities": ["High", "Critical"],
+  "binary_required": ["pie", "nx", "full_relro", "canary"],
+  "dast_block_rule_ids": ["10020", "10021", "10038"],
+  "iac_check_ids": ["CKV_DOCKER_2"],
+  "expected_bad_cve": "CVE-2021-33503",
+  "trivy_db_max_age_hours": 24,
+  "baseline_max_age_days": 30,
+  "alerts": {
+    "gate_error_streak": 2,
+    "db_age_warn_hours": 20,
+    "duration_factor": 2.0,
+    "duration_window": 10,
+    "publish_errors": 1
+  }
+}

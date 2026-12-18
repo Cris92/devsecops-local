@@ -1,0 +1,54 @@
+name: devsecops-local
+services:
+  trivy:
+    image: ghcr.io/aquasecurity/trivy:0.77.0
+    command: [server, --listen, '0.0.0.0:4954', --cache-dir, /cache]
+    environment:
+      TRIVY_TOKEN: ${TRIVY_TOKEN:?Run demo.sh up first}
+    volumes:
+      - trivy-db:/cache
+    ports:
+      - '127.0.0.1:4954:4954'
+    restart: unless-stopped
+  dtrack-db:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_DB: dtrack
+      POSTGRES_USER: dtrack
+      POSTGRES_PASSWORD: ${DTRACK_DB_PASSWORD:?Run demo.sh up first}
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U dtrack -d dtrack']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    volumes:
+      - dtrack-db:/var/lib/postgresql
+    restart: unless-stopped
+  dtrack-api:
+    image: ghcr.io/dependencytrack/apiserver:5.2.1
+    depends_on:
+      dtrack-db:
+        condition: service_healthy
+    environment:
+      DT_DATASOURCE_URL: jdbc:postgresql://dtrack-db:5432/dtrack
+      DT_DATASOURCE_USERNAME: dtrack
+      DT_DATASOURCE_PASSWORD: ${DTRACK_DB_PASSWORD:?Run demo.sh up first}
+    volumes:
+      - dtrack-data:/data
+    ports:
+      - '127.0.0.1:8080:8080'
+    restart: unless-stopped
+  dtrack-ui:
+    image: ghcr.io/dependencytrack/frontend:5.2.1
+    environment:
+      API_BASE_URL: http://localhost:8080
+    ports:
+      - '127.0.0.1:8081:8080'
+    restart: unless-stopped
+networks:
+  default:
+    name: devsecops-local-net
+volumes:
+  trivy-db:
+  dtrack-db:
+  dtrack-data:

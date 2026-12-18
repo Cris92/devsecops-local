@@ -1,0 +1,66 @@
+# DAST agganciato al deploy dell'ambiente inferiore.
+# Frammento per il repo dell'APPLICAZIONE:  include: [{local: ci/dast.gitlab-ci.yml}]
+# Nel repo della PoC i tre passi stanno dentro scripts/run.sh; qui sono espliciti perche' in
+# un'app reale il deploy, lo scanner e il gate sono job separati e su runner diversi.
+
+stages: [review, dast]
+
+variables:
+  # Tag mobile: le regole ZAP cambiano fra due pipeline senza che nessuno abbia toccato il repo.
+  # Finche' non lo pinni al digest, `./demo.sh doctor` continua a segnalarlo.
+  ZAP_IMAGE: ghcr.io/zaproxy/zaproxy:stable
+
+.dast_rules: &dast_rules
+  - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+  - if: $CI_COMMIT_BRANCH != $CI_DEFAULT_BRANCH
+
+# 1) Deploy dell'ambiente inferiore. Il suo unico contratto verso il DAST e' DAST_TARGET_URL:
+#    nessun host cablato, cosi' la stessa pipeline serve review, staging o un preview per MR.
+deploy:review:
+  stage: review
+  script:
+    - ./deploy.sh --env review          # <-- il tuo deploy, non questo repo
+    - 'printf "DAST_TARGET_URL=%s\n" "${PREVIEW_URL:?il deploy non ha esposto PREVIEW_URL}" > dast.env'
+  artifacts:
+    reports: {dotenv: dast.env}
+  rules: *dast_rules
+
+# 2) Scansione. Un solo piano per tutti gli ambienti (config/zap.yaml): cambia solo l'URL.
+dast:zap:
+  stage: dast
+  image: docker:27
+  services: ["docker:27-dind"]
+  needs: [{job: "deploy:review", artifacts: true}]
+  script:
+    - mkdir -p wrk reports/dast
+    - sed "s#http://target:8080#${DAST_TARGET_URL%/}#g" config/zap.yaml > wrk/zap.yaml
+    - |
+      rc=0
+      docker run --rm -v "$PWD/wrk:/zap/wrk:rw" "$ZAP_IMAGE" \
+        zap.sh -cmd -autorun /zap/wrk/zap.yaml > wrk/zap.log 2>&1 || rc=$?
+      printf '{"exit":%s}\n' "$rc" > reports/dast/dast-status.json
+      cp wrk/dast.json wrk/dast.xml wrk/dast.html reports/dast/ 2>/dev/null || true
+      tail -20 wrk/zap.log
+      # Il verdetto spetta al gate (alert per plugin id in policy.json), non alla presenza di
+      # righe nel log: un errore di esecuzione viene registrato, non mascherato con exit 0.
+      exit 0
+  artifacts:
+    when: always
+    paths: [reports/dast/]
+  rules: *dast_rules
+
+# 3) Gate sullo stesso ambiente. Blocca il merge, non la produzione.
+dast:gate:
+  stage: dast
+  image: python:3.12-slim
+  needs: [{job: "dast:zap", artifacts: true}, {job: "deploy:review", artifacts: true}]
+  variables:
+    # Il job riceve solo i report del DAST: gli altri scanner hanno il loro gate.
+    POC_GATE_ONLY: dast
+  script:
+    # L'host atteso si dichiara: se la variabile puntasse altrove il gate fallisce invece di
+    # dichiarare "pulito" un host che non e' quello dell'ambiente.
+    - export POC_DAST_EXPECT_HOST=$(python3 -c "import urllib.parse,sys;print(urllib.parse.urlsplit(sys.argv[1]).netloc)" "$DAST_TARGET_URL")
+    - python3 scripts/gate.py reports/dast config/policy.json
+  rules: *dast_rules
+  allow_failure: false
