@@ -319,6 +319,22 @@ Binary, SCA e DAST, e i finding con Mitigation compilata.
 
 ---
 
+---
+
+## 13. Note di sicurezza
+
+- Il profilo BAD non va eseguito: il sorgente è solo analizzato, il binario solo ispezionato, e ZAP
+  scansiona soltanto il server HTTP della fixture su una rete Docker `--internal`, senza porte
+  pubblicate verso l'host.
+- Tutte le porte esposte sono su `127.0.0.1`. Non pubblicare `8080`/`8081`/`8082` su `0.0.0.0` per
+  "far vedere la demo a un collega": usa un tunnel, non un binding pubblico.
+- `.env`, `reports/`, `backups/`, `.local/` sono fuori da Git e non devono entrare in un commit, in uno
+  screenshot o in un ticket.
+- Non usare dati o credenziali reali: il laboratorio è deliberatamente pieno di segreti finti e
+  dipendenze vulnerabili.
+
+---
+
 ## Appendice A — sequenza completa, un solo blocco
 
 Da PowerShell amministratore, una volta sola:
@@ -348,15 +364,3 @@ echo "exit=$?"
 
 Se l'ultimo `echo` stampa `exit=0`, la PoC è pronta: apri http://localhost:8082 e cerca i prodotti
 `DevSecOps PoC GOOD` e `DevSecOps PoC BAD`.
-
-## 13. Note di sicurezza
-
-- Il profilo BAD non va eseguito: il sorgente è solo analizzato, il binario solo ispezionato, e ZAP
-  scansiona soltanto il server HTTP della fixture su una rete Docker `--internal`, senza porte
-  pubblicate verso l'host.
-- Tutte le porte esposte sono su `127.0.0.1`. Non pubblicare `8080`/`8081`/`8082` su `0.0.0.0` per
-  "far vedere la demo a un collega": usa un tunnel, non un binding pubblico.
-- `.env`, `reports/`, `backups/`, `.local/` sono fuori da Git e non devono entrare in un commit, in uno
-  screenshot o in un ticket.
-- Non usare dati o credenziali reali: il laboratorio è deliberatamente pieno di segreti finti e
-  dipendenze vulnerabili.
